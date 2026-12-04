@@ -99,10 +99,4 @@ terraform output
 terraform destroy
 ```
 
-## LinkedIn project description
 
-**Built an AWS VPC using Terraform.** This project provisions a VPC with public and private subnets across Availability Zones, an Internet Gateway for public routing, and a NAT Gateway for outbound connectivity from private subnets. It also deploys an Ubuntu EC2 instance and configures route tables, subnet associations, and security group rules as code.
-
-This project helped me practice Terraform variables, `for_each`, data sources, resource dependencies, and AWS networking fundamentals. I also added validation and outputs to make the configuration easier to review and operate.
-
-`#AWS` `#Terraform` `#InfrastructureAsCode` `#CloudComputing` `#DevOps`
