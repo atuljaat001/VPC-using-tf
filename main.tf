@@ -1,13 +1,18 @@
 data "aws_availability_zones" "available" {
   state = "available"
+
+
+}
+locals {
+  azs = data.aws_availability_zones.available.names
 }
 
 resource "aws_vpc" "main" {
-  cidr_block           = "10.0.0.0/16"
+  cidr_block           = var.cidr-range
   enable_dns_support   = true #this attribute is used to enable DNS support in the VPC. If this attribute is set to true, instances launched in the VPC will be able to resolve public DNS hostnames to their corresponding IP addresses. If false, instances will not be able to resolve public DNS hostnames.
   enable_dns_hostnames = true # this attribute is used to enable DNS hostnames for instances launched in the VPC. If this attribute is set to true, instances with public IP addresses will receive corresponding public DNS hostnames. If false, instances will not receive public DNS hostnames.
   tags = {
-    Name = "main-vpc"
+    Name = "${var.name}-main-vpc"
 
   }
 
@@ -16,119 +21,91 @@ resource "aws_vpc" "main" {
 resource "aws_internet_gateway" "igw-vpc" {
   vpc_id = aws_vpc.main.id
   tags = {
-    Name = "main-igw"
+    Name = "${var.name}-main-igw"
   }
 }
 
-resource "aws_subnet" "public-a" {
+resource "aws_subnet" "public" {
+  for_each                = { for i, cidr in var.public-subnet-cidrs : tostring(i) => cidr }
   vpc_id                  = aws_vpc.main.id
-  cidr_block              = "10.0.1.0/24"
-  availability_zone       = data.aws_availability_zones.available.names[0]
-  map_public_ip_on_launch = true #this attribute is used to automatically assign public IP addresses to instances launched in the subnet. If this attribute is set to true, instances launched in the subnet will receive a public IP address from the subnet's public IP address pool. If false, instances will not receive a public IP address.
+  cidr_block              = each.value
+  availability_zone       = local.azs[tonumber(each.key)] # FIX: local values use the singular local namespace.
+  map_public_ip_on_launch = true                          #this attribute is used to automatically assign public IP addresses to instances launched in the subnet. If this attribute is set to true, instances launched in the subnet will receive a public IP address from the subnet's public IP address pool. If false, instances will not receive a public IP address.
 
   tags = {
-    Name = "public-subnet-a"
+    Name = "${var.name}-public-subnet-${tonumber(each.key)}"
   }
 }
 
-resource "aws_subnet" "public-b" {
-  vpc_id                  = aws_vpc.main.id
-  cidr_block              = "10.0.2.0/24"
-  availability_zone       = data.aws_availability_zones.available.names[1]
-  map_public_ip_on_launch = true #this attribute is used to automatically assign public IP addresses to instances launched in the subnet. If this attribute is set to true, instances launched in the subnet will receive a public IP address from the subnet's public IP address pool. If false, instances will not receive a public IP address.
-  tags = {
-    Name = "public-subnet-b"
-  }
-}
 
-resource "aws_subnet" "private-a" {
+resource "aws_subnet" "private" {
+  for_each          = { for i, cidr in var.private-subnet-cidrs : tostring(i) => cidr }
   vpc_id            = aws_vpc.main.id
-  cidr_block        = "10.0.11.0/24"
-  availability_zone = data.aws_availability_zones.available.names[0]
+  cidr_block        = each.value
+  availability_zone = local.azs[tonumber(each.key)] # FIX: local values use the singular local namespace.
   tags = {
-    Name = "private-subnet-a"
+    Name = "${var.name}-private-subnet-${tonumber(each.key)}"
   }
 }
 
 
-resource "aws_subnet" "private-b" {
-  vpc_id            = aws_vpc.main.id
-  cidr_block        = "10.0.12.0/24"
-  availability_zone = data.aws_availability_zones.available.names[1]
-  tags = {
-    Name = "private-subnet-b"
-  }
-}
 
 
 resource "aws_route_table" "public" {
   vpc_id = aws_vpc.main.id
   tags = {
-    Name = "public-route-table"
+    Name = "${var.name}-public-route-table"
+  }
+
+  route {
+    cidr_block = "0.0.0.0/0"
+    gateway_id = aws_internet_gateway.igw-vpc.id
   }
 }
 
-resource "aws_route" "public-route" {
-  route_table_id         = aws_route_table.public.id
-  destination_cidr_block = "0.0.0.0/0" #if the destination is outside of the VPC, then direct the traffic to the internet gateway.
-  gateway_id             = aws_internet_gateway.igw-vpc.id
-}
-
-resource "aws_route_table_association" "public-a" {
-  subnet_id      = aws_subnet.public-a.id
+resource "aws_route_table_association" "public" {
+  for_each       = aws_subnet.public
+  subnet_id      = each.value.id
   route_table_id = aws_route_table.public.id
 }
-
-resource "aws_route_table_association" "public-b" {
-  subnet_id      = aws_subnet.public-b.id
-  route_table_id = aws_route_table.public.id
-}
-
-
-
 
 resource "aws_eip" "nat" {
-  domain = "vpc"
+  domain = "vpc" # FIX: use domain instead of the deprecated vpc argument.
   tags = {
-    Name = "nat-eip"
+    Name = "${var.name}-nat-eip"
   }
 }
 
 resource "aws_nat_gateway" "main" {
   allocation_id = aws_eip.nat.id
-  subnet_id     = aws_subnet.public-a.id
-  depends_on    = [aws_internet_gateway.igw-vpc, aws_route.public-route, aws_route_table_association.public-a]
+  subnet_id     = aws_subnet.public["0"].id
+  depends_on    = [aws_internet_gateway.igw-vpc, aws_route_table_association.public] # FIX: these are the declared resource names.
   tags = {
-    Name = "main-nat-gateway"
+    Name = "${var.name}-nat-gateway"
   }
 }
 
 resource "aws_route_table" "private" {
   vpc_id = aws_vpc.main.id
   tags = {
-    Name = "private-route-table"
+    Name = "${var.name}-private-route-table"
   }
+
+  route {
+    cidr_block     = "0.0.0.0/0"
+    nat_gateway_id = aws_nat_gateway.main.id
+  }
+
 }
 
-
-resource "aws_route" "private-route" {
-  route_table_id         = aws_route_table.private.id
-  destination_cidr_block = "0.0.0.0/0"
-  nat_gateway_id         = aws_nat_gateway.main.id
-}
-
-resource "aws_route_table_association" "private-a" {
-  subnet_id      = aws_subnet.private-a.id
-  route_table_id = aws_route_table.private.id
-}
-
-resource "aws_route_table_association" "private-b" {
-  subnet_id      = aws_subnet.private-b.id
+resource "aws_route_table_association" "private" {
+  for_each       = aws_subnet.private
+  subnet_id      = each.value.id
   route_table_id = aws_route_table.private.id
 }
 
 resource "aws_security_group" "main-sg" {
-  name        = "main-security-group"
+  name        = "${var.name}-main-security-group"
   description = "Security group for the VPC"
   vpc_id      = aws_vpc.main.id
   dynamic "ingress" {
@@ -161,11 +138,11 @@ data "aws_ami" "ubuntu" {
 resource "aws_instance" "public-instance" {
   ami                         = data.aws_ami.ubuntu.id
   instance_type               = "t2.micro"
-  subnet_id                   = aws_subnet.public-a.id
-  associate_public_ip_address = true #this attribute is used to associate a public IP address with the instance. If this attribute is set to true, the instance will receive a public IP address from the subnet's public IP address pool. If false, the instance will not receive a public IP address.
+  subnet_id                   = aws_subnet.public["0"].id # FIX: for_each subnets must be addressed by their map key.
+  associate_public_ip_address = true                      #this attribute is used to associate a public IP address with the instance. If this attribute is set to true, the instance will receive a public IP address from the subnet's public IP address pool. If false, the instance will not receive a public IP address.
   vpc_security_group_ids      = [aws_security_group.main-sg.id]
   tags = {
-    Name = "public-instance"
+    Name = "${var.name}-public-instance"
   }
 }
         

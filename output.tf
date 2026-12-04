@@ -3,17 +3,11 @@ output "vpc_id" {
 }
 
 output "public_subnet_ids" {
-  value = [
-    aws_subnet.public-a.id,
-    aws_subnet.public-b.id
-  ]
+  value = values(aws_subnet.public)[*].id # FIX: collect IDs from the for_each subnet instances.
 }
 
 output "private_subnet_ids" {
-  value = [
-    aws_subnet.private-a.id,
-    aws_subnet.private-b.id
-  ]
+  value = values(aws_subnet.private)[*].id # FIX: collect IDs from the for_each subnet instances.
 }
 
 output "nat_gateway_public_ip" {
